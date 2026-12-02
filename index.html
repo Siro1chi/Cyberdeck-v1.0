@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="arasaka">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>CYBERDECK OS // NETRUNNER HUB</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0a0a0c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Экран регистрации позывного (показывается при первом входе) -->
+  <div id="auth-overlay" class="overlay hidden">
+    <div class="terminal-box auth-box">
+      <div class="box-header">ИНИЦИАЛИЗАЦИЯ НЕЙРОИНТЕРФЕЙСА</div>
+      <p class="muted-text">Подключение к узлу: <span class="accent-text">NETRUNNER-DECK</span></p>
+      <label class="input-label">ВВЕДИ ПОЗЫВНОЙ (НИКНЕЙМ):</label>
+      <input type="text" id="reg-callsign" maxlength="16" placeholder="Например: V, Ghost, Silver..." autocomplete="off">
+      <label class="input-label">СПЕЦИАЛИЗАЦИЯ:</label>
+      <select id="reg-role">
+        <option value="Нетраннер">Нетраннер</option>
+        <option value="Соло">Соло</option>
+        <option value="Техник">Техник</option>
+        <option value="Фиксер">Фиксер</option>
+        <option value="Кочевник">Кочевник</option>
+      </select>
+      <button id="btn-register" class="cyber-btn primary">ПОДКЛЮЧИТЬСЯ [+1000 €$]</button>
+    </div>
+  </div>
+
+  <!-- Верхний системный статус-бар -->
+  <header class="top-bar">
+    <div class="user-info">
+      <span id="ui-callsign" class="callsign">OFFLINE</span>
+      <span id="ui-balance" class="balance">0 €$</span>
+      <button id="btn-daily" class="daily-btn hidden" title="Забрать ежедневный доход">+250 €$</button>
+    </div>
+    <div class="sys-controls">
+      <select id="theme-selector" class="theme-select" title="Корпоративная прошивка">
+        <option value="arasaka">ARASAKA</option>
+        <option value="militech">MILITECH</option>
+        <option value="zetatech">ZETATECH</option>
+        <option value="biotechnica">BIOTECHNICA</option>
+        <option value="net2023">NET 2023</option>
+      </select>
+      <span id="ui-battery" class="battery-stat">BAT --%</span>
+    </div>
+  </header>
+
+  <!-- Контейнер активного модуля -->
+  <main id="module-container" class="module-viewport">
+    <div class="boot-screen">ЗАГРУЗКА МОДУЛЕЙ КИБЕРДЕКИ...</div>
+  </main>
+
+  <!-- Нижняя панель слотов для модулей -->
+  <nav id="module-dock" class="bottom-dock"></nav>
+
+  <!-- Ядро и модули приложений -->
+  <script src="core.js"></script>
+  <script src="mod_net.js"></script>
+  <script src="mod_gps.js"></script>
+  <script src="mod_jobs.js"></script>
+  <script src="mod_ncpd.js"></script>
+  <script src="mod_hack.js"></script>
+  <script src="mod_pc.js"></script>
+  <script>
+    window.addEventListener('DOMContentLoaded', () => {
+      Deck.init();
+    });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
