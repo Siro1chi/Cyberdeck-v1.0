@@ -1,5 +1,5 @@
 window.Deck = (() => {
-  const DB_URL = "https://firebasedatabase.app";
+  const DB_URL = "https://netrunner-deck-default-rtdb.europe-west1.firebasedatabase.app/";
   const DAILY_COOLDOWN = 24 * 60 * 60 * 1000;
   const DAILY_REWARD = 250;
 
