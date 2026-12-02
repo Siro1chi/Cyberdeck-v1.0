@@ -1,5 +1,6 @@
 window.Deck = (() => {
-  const DB_URL = "https://netrunner-deck-default-rtdb.europe-west1.firebasedatabase.app/";
+  const APP_VERSION = "1.1";
+  const DB_URL = "https://firebasedatabase.app";
   const DAILY_COOLDOWN = 24 * 60 * 60 * 1000;
   const DAILY_REWARD = 250;
 
@@ -48,7 +49,7 @@ window.Deck = (() => {
 
   async function dbGet(path) {
     try {
-      const res = await fetch(`${DB_URL}/${path}.json`);
+      const res = await fetch(`${DB_URL}/${path}.json`, { cache: "no-store" });
       if (!res.ok) return null;
       return await res.json();
     } catch (e) {
@@ -99,6 +100,47 @@ window.Deck = (() => {
     try {
       await fetch(`${DB_URL}/${path}.json`, { method: "DELETE" });
     } catch (e) {}
+  }
+
+  // Автоматическая проверка обновлений через Firebase
+  async function checkForUpdates() {
+    const remoteVer = await dbGet("system/version");
+
+    // Если ветки еще нет в базе — создаем её автоматически
+    if (remoteVer === null) {
+      await dbPut("system/version", APP_VERSION);
+      return;
+    }
+
+    const serverVerStr = String(remoteVer).trim();
+    if (!serverVerStr || serverVerStr === APP_VERSION) {
+      sessionStorage.removeItem("deck_updating_to");
+      return;
+    }
+
+    // Защита от цикла перезагрузки, пока GitHub Pages ещё собирает новый коммит
+    if (sessionStorage.getItem("deck_updating_to") === serverVerStr) {
+      return;
+    }
+
+    sessionStorage.setItem("deck_updating_to", serverVerStr);
+    notify(`ОБНОВЛЕНИЕ ПРОШИВКИ ДО v${serverVerStr}...`);
+    beep(1000, 90);
+
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+    } catch (e) {}
+
+    setTimeout(() => {
+      window.location.reload();
+    }, 900);
   }
 
   function updateHeaderUI() {
@@ -176,10 +218,10 @@ window.Deck = (() => {
         bat.addEventListener("levelchange", update);
         bat.addEventListener("chargingchange", update);
       }).catch(() => {
-        batEl.textContent = "SYS OK";
+        batEl.textContent = `v${APP_VERSION}`;
       });
     } else {
-      batEl.textContent = "SYS OK";
+      batEl.textContent = `v${APP_VERSION}`;
     }
   }
 
@@ -298,22 +340,26 @@ window.Deck = (() => {
         switchTab(state.modules[0].id);
       }
     }
+
+    // Проверяем обновления при старте и затем каждую минуту
+    checkForUpdates();
+    setInterval(checkForUpdates, 60000);
   }
 
   return {
-    get user() {
-      return state.user;
-    },
-    init,
-    registerModule,
-    switchTab,
-    dbGet,
-    dbPut,
-    dbPost,
-    dbPatch,
-    dbDelete,
-    beep,
-    notify,
-    updateHeaderUI
+  get user() {
+  return state.user;
+  },
+  init,
+  registerModule,
+  switchTab,
+  dbGet,
+  dbPut,
+  dbPost,
+  dbPatch,
+  dbDelete,
+  beep,
+  notify,
+  updateHeaderUI
   };
-})();
+  })();

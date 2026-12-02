@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cyberdeck-hub-v3';
+const CACHE_NAME = 'cyberdeck-hub-auto';
 const ASSETS = [
   './',
   './index.html',
@@ -38,7 +38,7 @@ self.addEventListener('fetch', (event) => {
   if (event.request.url.includes('firebasedatabase.app')) return;
 
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-store' })
       .then((response) => {
         const clone = response.clone();
         caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
