@@ -1,18 +1,51 @@
 (() => {
   let pollTimer = null;
-  let lastScreenTs = 0;
-  let lastClipTs = 0;
+  let isPolling = false;
+  let lastScreenTs = null;
+  let lastClipTs = null;
+  let confirmTimer = null;
+  let pendingConfirmBtn = null;
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
+  const DANGEROUS_CMDS = new Set(["shutdown", "sleep", "kill_active"]);
+
+  // Массив стандартных приложений для модального окна
+  const STANDARD_APPS = [
+    { id: "browser", label: "БРАУЗЕР", primary: true },
+    { id: "explorer", label: "ПРОВОДНИК" },
+    { id: "taskmgr", label: "ДИСПЕТЧЕР ЗАДАЧ" },
+    { id: "cmd", label: "ТЕРМИНАЛ / CMD" },
+    { id: "settings", label: "ПАРАМЕТРЫ ПК" },
+    { id: "calc", label: "КАЛЬКУЛЯТОР" },
+    { id: "notepad", label: "БЛОКНОТ" },
+    { id: "steam", label: "STEAM" },
+    { id: "discord", label: "DISCORD" },
+    { id: "telegram", label: "TELEGRAM" },
+    { id: "spotify", label: "SPOTIFY" },
+    { id: "vscode", label: "VS CODE" }
+  ];
 
   function getSavedPin() {
     return localStorage.getItem("deck_pc_pin") || "";
+  }
+
+  function clearPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    isPolling = false;
+  }
+
+  function resetConfirmState() {
+    if (confirmTimer) {
+      clearTimeout(confirmTimer);
+      confirmTimer = null;
+    }
+    if (pendingConfirmBtn) {
+      pendingConfirmBtn.textContent = pendingConfirmBtn.dataset.origText;
+      pendingConfirmBtn.classList.remove("primary");
+      pendingConfirmBtn = null;
+    }
   }
 
   async function sendPcCommand(action, payload = "") {
@@ -21,76 +54,94 @@
       Deck.notify("СНАЧАЛА ВВЕДИ PIN-КОД УЗЛА");
       return;
     }
-    Deck.beep(850, 50);
-    await Deck.dbPut(`pc_nodes/${pin}/command`, {
-      action,
-      payload,
-      ts: Date.now()
-    });
-    Deck.notify(`КОМАНДА ОТПРАВЛЕНА: ${action.toUpperCase()}`);
-    setTimeout(pollNodeData, 1600);
+    try {
+      Deck.beep(850, 50);
+      await Deck.dbPut(`pc_nodes/${pin}/command`, {
+        action,
+        payload,
+        ts: Date.now()
+      });
+      Deck.notify(`КОМАНДА ОТПРАВЛЕНА: ${action.toUpperCase()}`);
+      setTimeout(pollNodeData, 1500);
+    } catch (e) {
+      Deck.notify("ОШИБКА ОТПРАВКИ КОМАНДЫ");
+    }
   }
 
   async function pollNodeData() {
     const pin = getSavedPin();
-    if (!pin) return;
-
-    const status = await Deck.dbGet(`pc_nodes/${pin}/status`);
     const statusBadge = document.getElementById("pc-online-badge");
-    const nameEl = document.getElementById("pc-name");
-    const cpuEl = document.getElementById("pc-cpu");
-    const gpuEl = document.getElementById("pc-gpu");
-    const ramEl = document.getElementById("pc-ram");
-    const uptimeEl = document.getElementById("pc-uptime");
-    const respEl = document.getElementById("pc-last-resp");
+    if (!pin || !statusBadge || isPolling) return;
 
-    if (!status) {
-      if (statusBadge) {
+    isPolling = true;
+    try {
+      const [status, screenData, clipData] = await Promise.all([
+        Deck.dbGet(`pc_nodes/${pin}/status`),
+        Deck.dbGet(`pc_nodes/${pin}/screenshot`),
+        Deck.dbGet(`pc_nodes/${pin}/clipboard`)
+      ]);
+
+      if (!document.getElementById("pc-online-badge")) return;
+
+      const nameEl = document.getElementById("pc-name");
+      const cpuEl = document.getElementById("pc-cpu");
+      const gpuEl = document.getElementById("pc-gpu");
+      const ramEl = document.getElementById("pc-ram");
+      const uptimeEl = document.getElementById("pc-uptime");
+      const respEl = document.getElementById("pc-last-resp");
+
+      if (!status) {
         statusBadge.textContent = "[OFFLINE]";
         statusBadge.style.color = "var(--muted)";
-      }
-      return;
-    }
+      } else {
+        const isOnline = Date.now() - (status.last_seen || 0) < 25000;
+        statusBadge.textContent = isOnline ? "[ONLINE]" : "[OFFLINE]";
+        statusBadge.style.color = isOnline ? "var(--accent)" : "var(--muted)";
 
-    const isOnline = Date.now() - (status.last_seen || 0) < 25000;
-    if (statusBadge) {
-      statusBadge.textContent = isOnline ? "[ONLINE]" : "[OFFLINE]";
-      statusBadge.style.color = isOnline ? "var(--accent)" : "var(--muted)";
-    }
-    if (nameEl) nameEl.textContent = status.name || "MAINFRAME";
-    if (cpuEl) cpuEl.textContent = status.cpu_load || "--";
-    if (gpuEl) gpuEl.textContent = status.gpu_load || "N/A";
-    if (ramEl) ramEl.textContent = status.ram_used || "--";
-    if (uptimeEl) uptimeEl.textContent = status.uptime || "--";
-    if (respEl && status.last_response) {
-      respEl.textContent = `> ${status.last_response}`;
-    }
-
-    // Проверка нового скриншота
-    const screenData = await Deck.dbGet(`pc_nodes/${pin}/screenshot`);
-    if (screenData && screenData.image && screenData.ts && screenData.ts !== lastScreenTs) {
-      lastScreenTs = screenData.ts;
-      const box = document.getElementById("pc-screen-box");
-      const img = document.getElementById("pc-screen-img");
-      if (box && img) {
-        img.src = screenData.image;
-        box.classList.remove("hidden");
+        if (nameEl) nameEl.textContent = status.name || "MAINFRAME";
+        if (cpuEl) cpuEl.textContent = status.cpu_load || "--";
+        if (gpuEl) gpuEl.textContent = status.gpu_load || "N/A";
+        if (ramEl) ramEl.textContent = status.ram_used || "--";
+        if (uptimeEl) uptimeEl.textContent = status.uptime || "--";
+        if (respEl && status.last_response) {
+          respEl.textContent = `> ${status.last_response}`;
+        }
       }
-    }
 
-    // Проверка буфера обмена ПК
-    const clipData = await Deck.dbGet(`pc_nodes/${pin}/clipboard`);
-    if (clipData && typeof clipData.text === "string" && clipData.ts && clipData.ts !== lastClipTs) {
-      lastClipTs = clipData.ts;
-      const clipInput = document.getElementById("pc-clip-text");
-      if (clipInput) {
-        clipInput.value = clipData.text;
-        Deck.notify("БУФЕР ОБМЕНА ПК ПОЛУЧЕН");
+      if (screenData && screenData.image && screenData.ts) {
+        if (lastScreenTs === null) {
+          lastScreenTs = screenData.ts;
+        } else if (screenData.ts !== lastScreenTs) {
+          lastScreenTs = screenData.ts;
+          const box = document.getElementById("pc-screen-box");
+          const img = document.getElementById("pc-screen-img");
+          if (box && img) {
+            img.src = screenData.image;
+            box.classList.remove("hidden");
+          }
+        }
       }
+
+      if (clipData && typeof clipData.text === "string" && clipData.ts) {
+        if (lastClipTs === null) {
+          lastClipTs = clipData.ts;
+        } else if (clipData.ts !== lastClipTs) {
+          lastClipTs = clipData.ts;
+          const clipInput = document.getElementById("pc-clip-text");
+          if (clipInput) {
+            clipInput.value = clipData.text;
+            Deck.notify("БУФЕР ОБМЕНА ПК ПОЛУЧЕН");
+          }
+        }
+      }
+    } catch (e) {
+    } finally {
+      isPolling = false;
     }
   }
 
   function renderAuthView(container) {
+    clearPolling();
     container.innerHTML = `
       <div class="module-header">
         <span>УПРАВЛЕНИЕ ПК // ДОСТУП ЗАКРЫТ</span>
@@ -105,8 +156,9 @@
       </div>
     `;
 
-    document.getElementById("pc-pin-save").onclick = () => {
-      const val = document.getElementById("pc-pin-input").value.trim();
+    const pinInput = document.getElementById("pc-pin-input");
+    const submitPin = () => {
+      const val = pinInput.value.trim();
       if (!val) {
         Deck.notify("ВВЕДИ PIN-КОД");
         return;
@@ -115,11 +167,26 @@
       Deck.beep(950, 70);
       renderControlView(container);
     };
+
+    document.getElementById("pc-pin-save").onclick = submitPin;
+    pinInput.onkeydown = (e) => {
+      if (e.key === "Enter") submitPin();
+    };
   }
 
   function renderControlView(container) {
-    lastScreenTs = 0;
-    lastClipTs = 0;
+    clearPolling();
+    resetConfirmState();
+    lastScreenTs = null;
+    lastClipTs = null;
+
+    const appsButtonsHtml = STANDARD_APPS.map(
+      (app) => `
+        <button class="cyber-btn small ${app.primary ? "primary" : ""}" data-app="${app.id}">
+          ${app.label}
+        </button>
+      `
+    ).join("");
 
     container.innerHTML = `
       <div class="module-header">
@@ -177,14 +244,11 @@
         <button class="cyber-btn small" data-cmd="vol_up">ЗВУК +10%</button>
       </div>
 
-      <!-- Быстрый запуск -->
-      <div class="input-label" style="margin-top:12px;">ЗАПУСК ПРОГРАММ:</div>
-      <div class="quickhack-grid">
-        <button class="cyber-btn small" data-app="steam">STEAM</button>
-        <button class="cyber-btn small" data-app="discord">DISCORD</button>
-        <button class="cyber-btn small" data-app="browser">БРАУЗЕР</button>
-        <button class="cyber-btn small" data-app="taskmgr">ДИСПЕТЧЕР ЗАДАЧ</button>
-      </div>
+      <!-- Кнопка вызова модального окна запуска программ -->
+      <div class="input-label" style="margin-top:12px;">ПРОГРАММЫ И УТИЛИТЫ:</div>
+      <button id="pc-open-apps-modal" class="cyber-btn primary" style="width:100%;">
+        ЗАПУСК ПРОГРАММ [${STANDARD_APPS.length}]
+      </button>
 
       <!-- Буфер обмена -->
       <div class="input-label" style="margin-top:12px;">ОБЛАЧНЫЙ БУФЕР ОБМЕНА:</div>
@@ -202,11 +266,44 @@
         <button id="pc-open-url" class="cyber-btn small" style="flex:1;">ОТКРЫТЬ ССЫЛКУ</button>
         <button id="pc-send-popup" class="cyber-btn small primary" style="flex:1;">ОКНО НА ЭКРАН</button>
       </div>
+
+      <!-- Модальное окно запуска приложений -->
+      <div id="pc-apps-modal" class="hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.82); z-index:9999; display:none; align-items:center; justify-content:center; padding:16px;">
+        <div class="terminal-box" style="width:100%; max-width:420px; max-height:80vh; overflow-y:auto; margin:0; background:var(--bg, #0d0f12); border:1px solid var(--accent); box-shadow:0 0 20px rgba(0,0,0,0.9);">
+          <div class="card-row" style="margin-bottom:12px; border-bottom:1px dashed var(--border); padding-bottom:8px;">
+            <span class="accent-text" style="font-weight:bold;">[ЗАПУСК ПРИЛОЖЕНИЙ]</span>
+            <button id="pc-close-apps-modal" class="cyber-btn small">ЗАКРЫТЬ</button>
+          </div>
+          <div class="quickhack-grid">
+            ${appsButtonsHtml}
+          </div>
+        </div>
+      </div>
     `;
+
+    const appsModal = document.getElementById("pc-apps-modal");
+    appsModal.style.display = "none";
+
+    const openAppsModal = () => {
+      Deck.beep(750, 35);
+      appsModal.classList.remove("hidden");
+      appsModal.style.display = "flex";
+    };
+
+    const closeAppsModal = () => {
+      appsModal.classList.add("hidden");
+      appsModal.style.display = "none";
+    };
+
+    document.getElementById("pc-open-apps-modal").onclick = openAppsModal;
+    document.getElementById("pc-close-apps-modal").onclick = closeAppsModal;
+
+    appsModal.onclick = (e) => {
+      if (e.target === appsModal) closeAppsModal();
+    };
 
     document.getElementById("pc-reset-pin").onclick = () => {
       localStorage.removeItem("deck_pc_pin");
-      if (pollTimer) clearInterval(pollTimer);
       renderAuthView(container);
     };
 
@@ -215,11 +312,30 @@
     };
 
     container.querySelectorAll("[data-cmd]").forEach((btn) => {
-      btn.onclick = () => sendPcCommand(btn.getAttribute("data-cmd"));
+      const cmd = btn.getAttribute("data-cmd");
+      btn.onclick = () => {
+        if (DANGEROUS_CMDS.has(cmd)) {
+          if (pendingConfirmBtn !== btn) {
+            resetConfirmState();
+            pendingConfirmBtn = btn;
+            btn.dataset.origText = btn.textContent;
+            btn.textContent = "ПОДТВЕРДИТЬ?";
+            btn.classList.add("primary");
+            Deck.beep(600, 40);
+            confirmTimer = setTimeout(resetConfirmState, 3000);
+            return;
+          }
+          resetConfirmState();
+        }
+        sendPcCommand(cmd);
+      };
     });
 
-    container.querySelectorAll("[data-app]").forEach((btn) => {
-      btn.onclick = () => sendPcCommand("launch_app", btn.getAttribute("data-app"));
+    appsModal.querySelectorAll("[data-app]").forEach((btn) => {
+      btn.onclick = () => {
+        sendPcCommand("launch_app", btn.getAttribute("data-app"));
+        closeAppsModal();
+      };
     });
 
     document.getElementById("pc-clip-send").onclick = () => {
@@ -232,53 +348,56 @@
     };
 
     document.getElementById("pc-clip-get").onclick = () => {
-sendPcCommand("get_clipboard");
-};
-document.getElementById("pc-clip-copy").onclick = async () => {
-const txt = document.getElementById("pc-clip-text").value;
-if (!txt) return;
-try {
-await navigator.clipboard.writeText(txt);
-Deck.notify("СКОПИРОВАНО В БУФЕР ТЕЛЕФОНА");
-} catch (e) {
-Deck.notify("НЕТ ДОСТУПА К БУФЕРУ ТЕЛЕФОНА");
-}
-};
-document.getElementById("pc-open-url").onclick = () => {
-const val = document.getElementById("pc-payload-input").value.trim();
-if (!val.startsWith("http")) {
-Deck.notify("ССЫЛКА ДОЛЖНА НАЧИНАТЬСЯ С HTTP/HTTPS");
-return;
-}
-sendPcCommand("open_url", val);
-};
-document.getElementById("pc-send-popup").onclick = () => {
-const val = document.getElementById("pc-payload-input").value.trim();
-if (!val) {
-Deck.notify("ВВЕДИ ТЕКСТ СООБЩЕНИЯ");
-return;
-}
-sendPcCommand("popup", val);
-};
-pollNodeData();
-pollTimer = setInterval(pollNodeData, 3000);
-}
-Deck.registerModule({
-id: "pc",
-title: "ПК",
-icon: "PC",
-render(container) {
-if (!getSavedPin()) {
-renderAuthView(container);
-} else {
-renderControlView(container);
-}
-},
-onUnmount() {
-if (pollTimer) {
-clearInterval(pollTimer);
-pollTimer = null;
-}
-}
-});
+      sendPcCommand("get_clipboard");
+    };
+
+    document.getElementById("pc-clip-copy").onclick = async () => {
+      const txt = document.getElementById("pc-clip-text").value;
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        Deck.notify("СКОПИРОВАНО В БУФЕР ТЕЛЕФОНА");
+      } catch (e) {
+        Deck.notify("НЕТ ДОСТУПА К БУФЕРУ ТЕЛЕФОНА");
+      }
+    };
+
+    document.getElementById("pc-open-url").onclick = () => {
+      const val = document.getElementById("pc-payload-input").value.trim();
+      if (!/^https?:\/\//i.test(val)) {
+        Deck.notify("ССЫЛКА ДОЛЖНА НАЧИНАТЬСЯ С HTTP:// ИЛИ HTTPS://");
+        return;
+      }
+      sendPcCommand("open_url", val);
+    };
+
+    document.getElementById("pc-send-popup").onclick = () => {
+      const val = document.getElementById("pc-payload-input").value.trim();
+      if (!val) {
+        Deck.notify("ВВЕДИ ТЕКСТ СООБЩЕНИЯ");
+        return;
+      }
+      sendPcCommand("popup", val);
+    };
+
+    pollNodeData();
+    pollTimer = setInterval(pollNodeData, 3000);
+  }
+
+  Deck.registerModule({
+    id: "pc",
+    title: "ПК",
+    icon: "PC",
+    render(container) {
+      if (!getSavedPin()) {
+        renderAuthView(container);
+      } else {
+        renderControlView(container);
+      }
+    },
+    onUnmount() {
+      clearPolling();
+      resetConfirmState();
+    }
+  });
 })();
